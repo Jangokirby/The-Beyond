@@ -4,8 +4,10 @@
      node tools/room3d/stills.js <out-folder> <case/scene> [<case/scene> ...]      e.g.  stills.js stills tutorial/hall tutorial/cellar
    Writes <out>/<case>-<scene>/{north,east,south,west}-color.png, -depth.png and views.json and room.json (description + what is on each wall). Uses the maps already made for the case.      */
 const { chromium } = require("playwright"), { spawn } = require("child_process"), fs = require("fs"), path = require("path");
-const lib = require("../load-cases.js")(), root = path.join(__dirname, "..", ".."), [outDir, ...jobs] = process.argv.slice(2);
-if (!outDir || !jobs.length) { console.error("usage: stills.js <out-folder> <case/scene> ..."); process.exit(1); }
+const lib = require("../load-cases.js")(), root = path.join(__dirname, "..", ".."), [outDir, ...rawJobs] = process.argv.slice(2).filter((x) => x !== "--force"), force = process.argv.includes("--force");
+/* "--case <id>" (or just a case id with no slash) means every scene of that case */
+const jobs = rawJobs.flatMap((j) => (j.includes("/") ? [j] : (() => { try { return Object.keys(JSON.parse(fs.readFileSync(path.join(root, "public/lab/maps", j, "index.json"), "utf8"))).map((sid) => j + "/" + sid); } catch (e) { console.log("no maps for case " + j); return []; } })()));
+if (!outDir || !jobs.length) { console.error("usage: stills.js <out-folder> <case | case/scene> ...  (a bare case id = every scene; unchanged rooms are skipped unless --force)"); process.exit(1); }
 
 /* room.json: a plain description of the room (no people, no style words) and what stands on each wall, for the repaint tool's prompt. */
 const MAT = { brick: "brick", concrete: "bare concrete", plaster: "plastered", wood: "timber-panelled" }, FLOOR = { stone: "flagstone", tile: "tiled", wood: "wooden plank" }, LIGHT = { day: "daylight", dim: "dim light", night: "night-time darkness with small pools of light" };
@@ -37,10 +39,11 @@ const area = (cid) => { const idx = JSON.parse(fs.readFileSync(path.join(root, "
   for (const job of jobs) {
     const [cid, sid] = job.split("/"), idx = JSON.parse(fs.readFileSync(path.join(root, "public/lab/maps", cid, "index.json"), "utf8"))[sid]; if (!idx) { console.log("no map for " + job); continue; }
     const pk = JSON.parse(fs.readFileSync(path.join(root, "public", idx.pack), "utf8")), spots = { ...(idx.spots || {}) };
+    const hash = require("crypto").createHash("md5").update(JSON.stringify(pk.layout) + JSON.stringify(spots) + fs.readFileSync(__filename, "utf8") + fs.readFileSync(path.join(root, "public/lab/kit.js"), "utf8")).digest("hex"), hf = path.join(outDir, `${cid}-${sid}`, ".hash"); if (!force && fs.existsSync(hf) && fs.readFileSync(hf, "utf8") === hash) { console.log(`${job}: unchanged, skipped`); continue; }
     const views = await p.evaluate(([L, S]) => window.STILLS(L, S), [pk.layout, spots]), d = path.join(outDir, `${cid}-${sid}`); fs.mkdirSync(d, { recursive: true });
     for (const v of views) { fs.writeFileSync(path.join(d, `${v.face}-color.png`), Buffer.from(v.color.split(",")[1], "base64")); fs.writeFileSync(path.join(d, `${v.face}-depth.png`), Buffer.from(v.depth.split(",")[1], "base64")); }
     fs.writeFileSync(path.join(d, "views.json"), JSON.stringify({ room: pk.layout.name, size_m: [pk.layout.w, pk.layout.h], eye_height_m: 1.55, fov_deg: 72, views: views.map((v) => ({ face: v.face, marks: v.marks })) }, null, 1)); const ar = area(cid); fs.writeFileSync(path.join(outDir, `${cid}-area.json`), JSON.stringify(ar, null, 1)); const ww = await p.evaluate((L) => window.WALLS(L), pk.layout); fs.writeFileSync(path.join(d, "room.json"), JSON.stringify({ area: cid, description: describe(pk.layout, ww, caseText(cid, sid)), walls: ww.walls, wall_prompt: Object.fromEntries(Object.entries(ww.keep).map(([f, a]) => [f, a.map((x) => `(${x.replace(/ of the wall$/, "")}:1.35)`).join(", ")])), wall_negative: Object.fromEntries(Object.entries(ww.forbid).map(([f, a]) => [f, a.map((x) => x.replace(/s$/, "")).map((x) => `(${x}:1.4)`).join(", ")])), must_keep: ww.keep, must_not_add: Object.fromEntries(Object.entries(ww.forbid).map(([f, a]) => [f, a.length ? "no " + a.join(", no ") : ""])) }, null, 1));
-    console.log(`${job}: 4 views -> ${d}`);
+    fs.writeFileSync(hf, hash); console.log(`${job}: 4 views -> ${d}`);
   }
   await b.close(); srv.kill();
 })();

@@ -53,7 +53,13 @@
         const ring = new THREE.Mesh(new THREE.CircleGeometry(.5, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .45 })); ring.rotation.x = -Math.PI / 2; ring.position.set(p[0], .02, p[1]); scene.add(ring); st && (st.need = true); };
       img.src = U.img(n.portrait, "portraits");
     }
-    const s = (st = { loc, pk, L, THREE, scene, cam, renderer, cv, still, fade, label, nodes, lights, face: 0, yaw: 0, need: true, raf: 0, t0: performance.now(), key: null, ro: null, props: L.props || [], doors: L.doors || [] });
+    const s = (st = { loc, pk, L, THREE, scene, cam, renderer, cv, still, fade, label, nodes, lights, face: 0, yaw: 0, painted: false, need: true, raf: 0, t0: performance.now(), key: null, ro: null, props: L.props || [], doors: L.doors || [] });
+    /* painted stills (made by the repaint tool, installed by tools/room3d/install-stills.js): if this room has them, they replace the 3D picture;
+       the 3D room stays underneath only to place the marks, because the camera is the same as the one the stills were made with */
+    const pm = /maps\/([^/]+)\/([^/.]+)\.beyondmap/.exec((loc.map && loc.map.pack) || ""), pdir = pm ? `assets/stills/${pm[1]}/${pm[2]}/` : null;
+    const showPainted = () => { if (!s.painted) return; still.style.transition = "opacity .25s ease"; still.src = new URL("../" + pdir + FACING[s.face] + ".jpg", base).href; still.style.opacity = "1"; };
+    s.showPainted = showPainted;
+    if (pdir) { const probe = new Image(); probe.onload = () => { if (st !== s) return; s.painted = true; cv.style.visibility = "hidden"; modeBtn.style.display = "none"; showPainted(); }; probe.src = new URL("../" + pdir + "north.jpg", base).href; }
     const size = () => { const w = frame.clientWidth, h = frame.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); s.need = true; };
     s.ro = new ResizeObserver(size); s.ro.observe(frame); size();
     const where = (h) => { /* a mark's place on the wall: the prop or door it belongs to, at about chest height */
@@ -74,14 +80,15 @@
     };
     s.place = place;
     const turn = (d) => {
-      if (!st) return; if (RV.mode === "stills") { try { still.src = cv.toDataURL("image/jpeg", .85); still.style.transition = "none"; still.style.opacity = "1"; void still.offsetWidth; still.style.transition = "opacity .35s ease"; } catch (e) {} s.face = (s.face + d + 4) % 4; s.yaw = -s.face * Math.PI / 2; cam.rotation.y = s.yaw; s.need = true; requestAnimationFrame(() => { render(); still.style.opacity = "0"; }); }
+      if (!st) return; if (s.painted) { s.face = (s.face + d + 4) % 4; s.yaw = -s.face * Math.PI / 2; cam.rotation.y = s.yaw; s.need = true; showPainted(); render(); }
+      else if (RV.mode === "stills") { try { still.src = cv.toDataURL("image/jpeg", .85); still.style.transition = "none"; still.style.opacity = "1"; void still.offsetWidth; still.style.transition = "opacity .35s ease"; } catch (e) {} s.face = (s.face + d + 4) % 4; s.yaw = -s.face * Math.PI / 2; cam.rotation.y = s.yaw; s.need = true; requestAnimationFrame(() => { render(); still.style.opacity = "0"; }); }
       else { s.face = (s.face + d + 4) % 4; s.need = true; loop(); }
       label.textContent = FACING[s.face] + " wall";
     };
     const render = () => { if (!st) return; place(); renderer.render(scene, cam); s.need = false; };
     const loop = () => {
       if (!st) return; cancelAnimationFrame(s.raf); const t = (performance.now() - s.t0) / 1000;
-      if (RV.mode === "live") {
+      if (RV.mode === "live" && !s.painted) {
         const target = -s.face * Math.PI / 2; let dy = target - s.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); s.yaw += dy * 0.16; if (Math.abs(dy) < 0.002) s.yaw = target;
         cam.rotation.y = s.yaw + Math.sin(t * .6) * .004; cam.position.y = eye[1] + Math.sin(t * .9) * .008; lights.forEach((l) => { l.o.intensity = l.i * (1 + .06 * Math.sin(t * 7 + l.p) + .04 * Math.sin(t * 13.3 + l.p * 2)); }); render(); s.raf = requestAnimationFrame(loop);
       } else { cam.rotation.y = -s.face * Math.PI / 2; cam.position.y = eye[1]; lights.forEach((l) => { l.o.intensity = l.i; }); if (s.need) render(); s.raf = requestAnimationFrame(loop); }
