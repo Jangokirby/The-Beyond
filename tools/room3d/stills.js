@@ -22,6 +22,14 @@ const describe = (L, ww, ct) => {
   let t = parts.join(", ").replace(/ ,/g, ",").replace(/,+/g, ",").replace(/\s+/g, " ") + "."; const w = t.split(" "); if (w.length > 50) t = w.slice(0, 50).join(" ").replace(/[,;:]$/, "") + ".";
   return t;
 };
+
+/* area.json: one set of words for all the indoor rooms of a case (wall material, floor, light source, time of day), so every wall says the same thing.
+   Written from the rooms' own styles (the most common wins); rooms that differ are listed under "differs" so they can be fixed or kept on purpose. */
+const TIME = { day: "daytime", dim: "evening, dim", night: "night" }, AGE = (y) => (!y ? "" : y < 1850 ? "candles and oil lamps" : y < 1900 ? "gas lamps and oil lamps" : y < 1990 ? "bare electric bulbs" : "fluorescent tubes and electric lights");
+const area = (cid) => { const idx = JSON.parse(fs.readFileSync(path.join(root, "public/lab/maps", cid, "index.json"), "utf8")), rooms = []; for (const [sid, e] of Object.entries(idx)) { try { const L = JSON.parse(fs.readFileSync(path.join(root, "public", e.pack), "utf8")).layout; if (!(L.style || {}).outdoor) rooms.push({ sid, st: L.style || {} }); } catch (x) { } }
+  const top = (k) => { const c = {}; rooms.forEach((r) => { if (r.st[k]) c[r.st[k]] = (c[r.st[k]] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[1] - a[1])[0]?.[0]; }, wall = top("wall"), floor = top("floor"), mood = top("mood"), year = (lib[cid] || {}).year;
+  const differs = rooms.filter((r) => r.st.wall !== wall || r.st.floor !== floor || r.st.mood !== mood).map((r) => ({ room: r.sid, wall: r.st.wall, floor: r.st.floor, mood: r.st.mood }));
+  return { area: cid, year: year || null, walls: MAT[wall] ? MAT[wall] + " walls" : wall + " walls", floor: (FLOOR[floor] || floor) + " floor", light_source: AGE(year), time_of_day: TIME[mood] || "", rooms: rooms.map((r) => r.sid), differs }; };
 (async () => {
   const port = 9100 + (process.pid % 800), srv = spawn("node", ["server.js"], { cwd: root, env: { ...process.env, PORT: String(port) } }); await new Promise((r) => setTimeout(r, 1500));
   const b = await chromium.launch({ args: require("./gpu.js")() }), p = await b.newPage({ viewport: { width: 1000, height: 700 } });
@@ -31,7 +39,7 @@ const describe = (L, ww, ct) => {
     const pk = JSON.parse(fs.readFileSync(path.join(root, "public", idx.pack), "utf8")), spots = { ...(idx.spots || {}) };
     const views = await p.evaluate(([L, S]) => window.STILLS(L, S), [pk.layout, spots]), d = path.join(outDir, `${cid}-${sid}`); fs.mkdirSync(d, { recursive: true });
     for (const v of views) { fs.writeFileSync(path.join(d, `${v.face}-color.png`), Buffer.from(v.color.split(",")[1], "base64")); fs.writeFileSync(path.join(d, `${v.face}-depth.png`), Buffer.from(v.depth.split(",")[1], "base64")); }
-    fs.writeFileSync(path.join(d, "views.json"), JSON.stringify({ room: pk.layout.name, size_m: [pk.layout.w, pk.layout.h], eye_height_m: 1.55, fov_deg: 72, views: views.map((v) => ({ face: v.face, marks: v.marks })) }, null, 1)); const ww = await p.evaluate((L) => window.WALLS(L), pk.layout); fs.writeFileSync(path.join(d, "room.json"), JSON.stringify({ description: describe(pk.layout, ww, caseText(cid, sid)), walls: ww.walls, wall_prompt: Object.fromEntries(Object.entries(ww.keep).map(([f, a]) => [f, a.map((x) => `(${x.replace(/ of the wall$/, "")}:1.35)`).join(", ")])), wall_negative: Object.fromEntries(Object.entries(ww.forbid).map(([f, a]) => [f, a.map((x) => x.replace(/s$/, "")).map((x) => `(${x}:1.4)`).join(", ")])), must_keep: ww.keep, must_not_add: Object.fromEntries(Object.entries(ww.forbid).map(([f, a]) => [f, a.length ? "no " + a.join(", no ") : ""])) }, null, 1));
+    fs.writeFileSync(path.join(d, "views.json"), JSON.stringify({ room: pk.layout.name, size_m: [pk.layout.w, pk.layout.h], eye_height_m: 1.55, fov_deg: 72, views: views.map((v) => ({ face: v.face, marks: v.marks })) }, null, 1)); const ar = area(cid); fs.writeFileSync(path.join(outDir, `${cid}-area.json`), JSON.stringify(ar, null, 1)); const ww = await p.evaluate((L) => window.WALLS(L), pk.layout); fs.writeFileSync(path.join(d, "room.json"), JSON.stringify({ area: cid, description: describe(pk.layout, ww, caseText(cid, sid)), walls: ww.walls, wall_prompt: Object.fromEntries(Object.entries(ww.keep).map(([f, a]) => [f, a.map((x) => `(${x.replace(/ of the wall$/, "")}:1.35)`).join(", ")])), wall_negative: Object.fromEntries(Object.entries(ww.forbid).map(([f, a]) => [f, a.map((x) => x.replace(/s$/, "")).map((x) => `(${x}:1.4)`).join(", ")])), must_keep: ww.keep, must_not_add: Object.fromEntries(Object.entries(ww.forbid).map(([f, a]) => [f, a.length ? "no " + a.join(", no ") : ""])) }, null, 1));
     console.log(`${job}: 4 views -> ${d}`);
   }
   await b.close(); srv.kill();
